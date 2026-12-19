@@ -304,7 +304,7 @@ use.
 | `[video] safe` | `true` | Scene-cut guard: show the current frame on a hard cut. |
 
 Environment overrides: `OPENFG_ENABLE`, `OPENFG_GPU`, `OPENFG_CROSS_GPU`,
-`OPENFG_MULTIPLIER`, `OPENFG_TARGET_FPS`, `OPENFG_MAX_PRESENTED_FPS`,
+`OPENFG_MULTIPLIER`, `OPENFG_FILL_FPS`, `OPENFG_TARGET_FPS`, `OPENFG_MAX_PRESENTED_FPS`,
 `OPENFG_PERFORMANCE_MODE`, `OPENFG_GENERATOR`, `OPENFG_PACING`,
 `OPENFG_PRESENT_TIMING`, `OPENFG_DEBUG`, `OPENFG_REFRESH` and
 `OPENFG_NO_UI_MASK`.
@@ -330,6 +330,9 @@ OPENFG_MAX_PRESENTED_FPS=60 %command%
 
 # Set a manual source gate
 OPENFG_TARGET_FPS=120 %command%
+
+# Generate only what is missing up to 144 fps, up to the multiplier per frame
+OPENFG_FILL_FPS=144 %command%
 
 # Write the layer log to a file
 OPENFG_LOG=/path/to/openfg.log %command%

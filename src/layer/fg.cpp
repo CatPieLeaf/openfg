@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdarg>
 #include <atomic>
 #include <ctime>
@@ -33,6 +34,7 @@
 #include <mutex>
 #include <string>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -287,6 +289,9 @@ namespace {
         bool firstFramePending{false};
         bool generating{false};
         bool resetPending{false};
+
+        double fillOwed{};
+        std::chrono::steady_clock::time_point fillLast{};
     };
 
     struct FgState {
@@ -640,6 +645,24 @@ namespace {
             }
         }
         return adaptive.generating;
+    }
+
+    /// Frames to generate before this real one so that real and generated
+    /// frames add up to `fillFps`, carrying the fraction to the next frame.
+    uint32_t fillCount(AdaptiveState& adaptive, double fillFps, uint32_t most) {
+        using namespace std::chrono;
+        const auto now = steady_clock::now();
+        const auto last = std::exchange(adaptive.fillLast, now);
+        const double elapsed = duration<double>(now - last).count();
+        if (last == steady_clock::time_point{} || elapsed > 0.5) {
+            adaptive.fillOwed = 0.0;
+            return 0;
+        }
+        adaptive.fillOwed += elapsed * fillFps - 1.0;
+        const auto count = static_cast<uint32_t>(std::clamp(
+            std::floor(adaptive.fillOwed), 0.0, static_cast<double>(most)));
+        adaptive.fillOwed = std::clamp(adaptive.fillOwed - count, -1.0, 1.0);
+        return count;
     }
 
     bool importImage(
@@ -1431,8 +1454,12 @@ VkResult present(
         state->fencePending = false;
     }
 
-    const uint32_t requestedCount = std::min(
+    const uint32_t mostFrames = std::min(
         state->multiplier - 1, openfg::kMaxInterpolatedFrames);
+    const double fillFps = activeConfig().fillFps;
+    const uint32_t requestedCount = fillFps > 0.0
+        ? fillCount(state->adaptive, fillFps, mostFrames)
+        : mostFrames;
     const uint32_t appImage = presentInfo->pImageIndices[0];
     if (appImage >= state->imageSync.size())
         return presentNext(fns, queue, presentInfo, nextPresent);
