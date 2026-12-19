@@ -316,6 +316,7 @@ namespace {
         std::vector<ImageSync> imageSync;
         VkFence fence{};
         bool fencePending{};
+        bool afterSkip{};
 
         uint64_t syncValue{};
         uint32_t iteration{};
@@ -650,8 +651,9 @@ namespace {
         return adaptive.generating;
     }
 
-    /// Frames to generate before this real one so that real and generated
-    /// frames add up to `fillFps`, carrying the fraction to the next frame.
+    /// Frames to insert before this one so that real and generated frames
+    /// together reach `fillFps`. The fraction a frame leaves over is carried
+    /// to the next, so 100 fps filled to 144 gets 44 generated frames.
     uint32_t fillCount(AdaptiveState& adaptive, double fillFps, uint32_t most) {
         using namespace std::chrono;
         const auto now = steady_clock::now();
@@ -664,6 +666,7 @@ namespace {
         adaptive.fillOwed += elapsed * fillFps - 1.0;
         const auto count = static_cast<uint32_t>(std::clamp(
             std::floor(adaptive.fillOwed), 0.0, static_cast<double>(most)));
+        // Neither a stall nor a burst of real frames is made up for later.
         adaptive.fillOwed = std::clamp(adaptive.fillOwed - count, -1.0, 1.0);
         return count;
     }
@@ -1467,6 +1470,19 @@ VkResult present(
     }
 
     if (state->fencePending) {
+        // Real frames come first: while the GPU is still on the last frame's
+        // work, this one is shown as it is, and the next generates nothing,
+        // since it would interpolate across a frame the layer never saw.
+        if (fns.getFenceStatus(fns.device, state->fence) == VK_NOT_READY) {
+            state->adaptive.fillLast = {};
+            state->afterSkip = true;
+            uint64_t appPresentId{};
+            const VkResult result = presentNext(
+                fns, queue, presentInfo, nextPresent, &appPresentId);
+            if (appPresentId)
+                state->adaptive.pendingPresents.emplace_back(appPresentId, layerStart);
+            return result;
+        }
         if (fns.waitForFences(fns.device, 1, &state->fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
             return presentNext(fns, queue, presentInfo, nextPresent);
         fns.resetFences(fns.device, 1, &state->fence);
@@ -1476,9 +1492,10 @@ VkResult present(
     const uint32_t mostFrames = std::min(
         state->multiplier - 1, openfg::kMaxInterpolatedFrames);
     const double fillFps = activeConfig().fillFps;
+    const bool afterSkip = std::exchange(state->afterSkip, false);
     const uint32_t requestedCount = fillFps > 0.0
         ? fillCount(state->adaptive, fillFps, mostFrames)
-        : mostFrames;
+        : afterSkip ? 0 : mostFrames;
     const uint32_t appImage = presentInfo->pImageIndices[0];
     if (appImage >= state->imageSync.size())
         return presentNext(fns, queue, presentInfo, nextPresent);
@@ -1499,8 +1516,8 @@ VkResult present(
             break;
         generatedCount++;
     }
-    // A real frame with none generated before it is still copied, so it
-    // starts the next pair.
+    // With none to insert the frame is still copied: the next one is
+    // interpolated from it.
     if (generatedCount > 0 && state->adaptive.firstFramePending) {
         state->adaptive.firstFramePending = false;
         if (activeConfig().debug) {
