@@ -1453,10 +1453,9 @@ VkResult present(
             break;
         generatedCount++;
     }
-    if (generatedCount == 0)
-        return presentNext(fns, queue, presentInfo, nextPresent);
-
-    if (state->adaptive.firstFramePending) {
+    // A real frame with none generated before it is still copied, so it
+    // starts the next pair.
+    if (generatedCount > 0 && state->adaptive.firstFramePending) {
         state->adaptive.firstFramePending = false;
         if (activeConfig().debug) {
             const double sinceStart = std::chrono::duration<double, std::milli>(
@@ -1505,10 +1504,12 @@ VkResult present(
     sourceSubmit.pCommandBuffers = &state->sourceCmd;
     sourceSubmit.signalSemaphoreCount = 2;
     sourceSubmit.pSignalSemaphores = sourceSignals;
-    if (fns.queueSubmit(queue, 1, &sourceSubmit, VK_NULL_HANDLE) != VK_SUCCESS) {
+    if (fns.queueSubmit(queue, 1, &sourceSubmit,
+            generatedCount == 0 ? state->fence : VK_NULL_HANDLE) != VK_SUCCESS) {
         setError(*state, "failed to submit source copy");
         return presentNext(fns, queue, presentInfo, nextPresent);
     }
+    state->fencePending = generatedCount == 0;
     const auto sourceEnd = std::chrono::steady_clock::now();
 
     uint64_t generatedSync = sourceSync;
