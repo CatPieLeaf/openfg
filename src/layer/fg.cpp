@@ -1473,7 +1473,10 @@ VkResult present(
         // Real frames come first: while the GPU is still on the last frame's
         // work, this one is shown as it is, and the next generates nothing,
         // since it would interpolate across a frame the layer never saw.
-        if (fns.getFenceStatus(fns.device, state->fence) == VK_NOT_READY) {
+        // The overlay is drawn in the copy path below, so keep waiting while
+        // it is visible; otherwise skipped frames would make it flash.
+        if (!state->overlay.visible() &&
+            fns.getFenceStatus(fns.device, state->fence) == VK_NOT_READY) {
             state->adaptive.fillLast = {};
             state->afterSkip = true;
             uint64_t appPresentId{};
